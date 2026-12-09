@@ -29,3 +29,28 @@ jobs:
           name: quality-report-py${{ matrix.python-version }}
           path: /tmp/lake/quality.json
           if-no-files-found: ignore
+
+  spark:
+    # Same models on PySpark: engine parity tests plus the full run on Spark.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: pip install -e ".[dev,spark]"
+      - run: pytest -q -m spark
+      - name: End to end run on Spark with quality gates
+        run: retail-pipeline --lake /tmp/lake run --orders 5000 --engine spark --report /tmp/lake/quality.json
+      - name: Upload quality report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quality-report-spark
+          path: /tmp/lake/quality.json
+          if-no-files-found: ignore

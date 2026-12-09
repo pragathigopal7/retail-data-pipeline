@@ -2,7 +2,7 @@
 
     retail-pipeline generate --orders 5000 --out data/events.jsonl
     retail-pipeline ingest   --file data/events.jsonl
-    retail-pipeline transform
+    retail-pipeline transform [--engine spark]
     retail-pipeline check    --report lake/quality.json
     retail-pipeline run      --orders 5000          # all of the above
 
@@ -25,6 +25,8 @@ from .sources import FileSource, KafkaSource, produce_to_kafka
 from .transform import run_models
 
 TOPIC = "retail.orders.v1"
+ENGINES = ("duckdb", "spark")
+ENGINE_HELP = "where silver and gold models run (spark needs the [spark] extra)"
 
 
 def _cmd_generate(a: argparse.Namespace) -> int:
@@ -55,7 +57,20 @@ def _cmd_ingest(a: argparse.Namespace) -> int:
 
 
 def _cmd_transform(a: argparse.Namespace) -> int:
-    for table, rows in run_models(a.lake).items():
+    if a.engine == "spark":
+        try:
+            from .spark_transform import run_models_spark
+        except ImportError:
+            print(
+                'the spark engine needs pyspark: pip install -e ".[spark]" (and Java 17+)',
+                file=sys.stderr,
+            )
+            return 2
+        counts = run_models_spark(a.lake)
+    else:
+        counts = run_models(a.lake)
+    print(f"transform ({a.engine}):")
+    for table, rows in counts.items():
         print(f"  {table:<28} {rows:>8} rows")
     return 0
 
@@ -111,6 +126,7 @@ def build_parser() -> argparse.ArgumentParser:
     i.set_defaults(fn=_cmd_ingest)
 
     t = sub.add_parser("transform", help="build silver and gold models")
+    t.add_argument("--engine", choices=ENGINES, default="duckdb", help=ENGINE_HELP)
     t.set_defaults(fn=_cmd_transform)
 
     c = sub.add_parser("check", help="run data quality gates")
@@ -124,6 +140,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--batch-size", type=int, default=500)
     r.add_argument("--max-dlq-ratio", type=float, default=0.05)
     r.add_argument("--report", metavar="PATH", help="also write quality results as JSON")
+    r.add_argument("--engine", choices=ENGINES, default="duckdb", help=ENGINE_HELP)
     r.set_defaults(fn=_cmd_run)
     return p
 

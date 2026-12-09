@@ -2,12 +2,14 @@
 
 Each file in `sql/` is one model. Files run in name order, so silver models
 (0x) build before gold models (1x). Gold tables are also exported as Parquet
-so any engine (Spark, Trino, Athena) can read them.
+so any engine (Spark, Trino, Athena) can read them. The same models also run
+on PySpark; see `spark_transform.py`.
 """
 
 from __future__ import annotations
 
 import logging
+import shutil
 import time
 from importlib import resources
 from pathlib import Path
@@ -28,7 +30,12 @@ def _models() -> list[tuple[str, str]]:
 def connect(lake_dir: str | Path) -> duckdb.DuckDBPyConnection:
     lake = Path(lake_dir)
     lake.mkdir(parents=True, exist_ok=True)
-    return duckdb.connect(str(lake / "warehouse.duckdb"))
+    con = duckdb.connect(str(lake / "warehouse.duckdb"))
+    # Date math on timestamptz follows the session time zone, which defaults to the
+    # machine's. Pin it to UTC so gold dates line up with bronze event_date partitions
+    # and with the Spark engine, wherever the pipeline runs.
+    con.execute("SET TimeZone = 'UTC'")
+    return con
 
 
 def register_bronze(con: duckdb.DuckDBPyConnection, lake_dir: str | Path) -> None:
@@ -61,6 +68,8 @@ def run_models(lake_dir: str | Path) -> dict[str, int]:
         for table in counts:
             if table.startswith(GOLD_PREFIX):
                 out = gold_dir / f"{table.removeprefix(GOLD_PREFIX)}.parquet"
+                if out.is_dir():  # left by a Spark run, which writes a directory of parts
+                    shutil.rmtree(out)
                 con.execute(f"COPY {table} TO '{out.as_posix()}' (FORMAT parquet)")
         return counts
     finally:
